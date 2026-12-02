@@ -1,0 +1,90 @@
+name: Build & Test RocketProxy iOS
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Run Go core unit & MitM end-to-end tests
+        working-directory: core
+        run: |
+          go test -v ./...
+
+      - name: Install gomobile & bind RocketCore.xcframework
+        working-directory: core
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          go get golang.org/x/mobile/bind
+          mkdir -p ../ios/Frameworks
+          gomobile bind -v -target=ios -iosversion=16.0 -o ../ios/Frameworks/RocketCore.xcframework ./mobile
+          ls -la ../ios/Frameworks/RocketCore.xcframework
+
+      - name: Install XcodeGen & generate Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          ls -la RocketProxy.xcodeproj
+
+      - name: Select available iPhone Simulator & run Swift XCTest
+        working-directory: ios
+        run: |
+          SIM_ID=$(xcrun simctl list devices available | grep -E "iPhone (16|15)" | head -n 1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
+          echo "Using Simulator ID: $SIM_ID"
+          xcodebuild test \
+            -project RocketProxy.xcodeproj \
+            -scheme RocketProxy \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Build unsigned Release iOS app & PacketTunnel extension
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project RocketProxy.xcodeproj \
+            -scheme RocketProxy \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package RocketProxy-unsigned.ipa
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/RocketProxy.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/PacketTunnel.appex"
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          cd dist
+          zip -qry RocketProxy-unsigned.ipa Payload
+          ls -lh RocketProxy-unsigned.ipa
+
+      - name: Upload RocketProxy-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RocketProxy-iOS-unsigned-ipa
+          path: ios/dist/RocketProxy-unsigned.ipa
+          retention-days: 30

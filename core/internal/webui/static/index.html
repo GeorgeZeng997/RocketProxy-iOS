@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RocketProxy — HTTPS MitM &amp; Body Rewrite 控制台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">🚀</div>
+        <div>
+          <div class="brand-title">RocketProxy</div>
+          <div class="brand-sub" id="proxyAddrInfo">Proxy: --</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" id="navTabs">
+        <button class="nav-btn active" data-tab="traffic">实时抓包</button>
+        <button class="nav-btn" data-tab="rewrites">重写规则</button>
+        <button class="nav-btn" data-tab="scripts">JS 脚本</button>
+        <button class="nav-btn" data-tab="mitm">MitM 与证书</button>
+        <button class="nav-btn" data-tab="conf">.conf 导入/导出</button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="stat-pills">
+          <span class="pill" title="总请求数">总计 <b id="statTotal">0</b></span>
+          <span class="pill pill-blue" title="MitM 已解密">MitM <b id="statMitM">0</b></span>
+          <span class="pill pill-green" title="命中重写">重写 <b id="statMod">0</b></span>
+        </div>
+        <label class="mitm-toggle" title="全局 HTTPS MitM 解密开关">
+          <span>HTTPS MitM</span>
+          <input type="checkbox" id="globalMitMToggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- TAB 1: LIVE TRAFFIC -->
+      <section class="tab-panel active" id="tab-traffic">
+        <div class="toolbar">
+          <input type="text" id="trafficSearch" class="input" placeholder="搜索 URL / 域名 / 状态码..." />
+          <select id="trafficFilter" class="select">
+            <option value="all">全部流量</option>
+            <option value="modified">仅已重写</option>
+            <option value="mitm">仅 MitM 解密</option>
+            <option value="tunnel">仅直通隧道</option>
+          </select>
+          <button class="btn" id="btnPauseStream">⏸ 暂停流</button>
+          <button class="btn btn-danger" id="btnClearTraffic">清空记录</button>
+        </div>
+
+        <div class="traffic-split">
+          <!-- Left: Request List -->
+          <div class="traffic-list-wrap">
+            <table class="traffic-table">
+              <thead>
+                <tr>
+                  <th style="width:68px">方法</th>
+                  <th style="width:56px">状态</th>
+                  <th>域名 &amp; 路径</th>
+                  <th style="width:120px">标记</th>
+                  <th style="width:66px">耗时</th>
+                </tr>
+              </thead>
+              <tbody id="trafficTableBody"></tbody>
+            </table>
+            <div class="empty-state" id="trafficEmpty">
+              暂无抓包记录。请将系统或手机 Wi-Fi HTTP 代理指向 <code id="emptyProxyHint">127.0.0.1:8888</code>。
+            </div>
+          </div>
+
+          <!-- Right: Inspector -->
+          <div class="inspector" id="inspectorPane">
+            <div class="inspector-empty" id="inspectorEmpty">
+              选择左侧一条请求以查看请求/响应头、重写前后正文对比及脚本日志。
+            </div>
+            <div class="inspector-detail hidden" id="inspectorDetail">
+              <div class="inspector-header">
+                <div class="insp-url-row">
+                  <span class="badge" id="inspMethod">GET</span>
+                  <span class="badge" id="inspStatus">200</span>
+                  <span class="insp-url" id="inspUrl"></span>
+                </div>
+                <div class="insp-meta" id="inspMeta"></div>
+              </div>
+
+              <div class="sub-tabs" id="inspSubTabs">
+                <button class="sub-tab active" data-sub="body-diff">响应正文对比</button>
+                <button class="sub-tab" data-sub="res-headers">响应头</button>
+                <button class="sub-tab" data-sub="req-info">请求详情</button>
+                <button class="sub-tab" data-sub="rules-logs">命中规则 &amp; 日志</button>
+              </div>
+
+              <div class="insp-body">
+                <div class="sub-pane active" id="sub-body-diff">
+                  <div class="diff-toolbar">
+                    <button class="btn btn-sm" id="btnFormatJson">格式化 JSON</button>
+                    <span class="muted" id="bodyDiffSummary"></span>
+                  </div>
+                  <div class="diff-grid" id="bodyDiffGrid">
+                    <div class="code-card">
+                      <div class="code-card-head">原始响应正文 (Before)</div>
+                      <pre class="code-view" id="inspOrigResBody"></pre>
+                    </div>
+                    <div class="code-card" id="modResBodyCard">
+                      <div class="code-card-head highlight">重写后响应正文 (After)</div>
+                      <pre class="code-view" id="inspModResBody"></pre>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sub-pane" id="sub-res-headers">
+                  <div class="diff-grid">
+                    <div class="code-card">
+                      <div class="code-card-head">原始响应头</div>
+                      <pre class="code-view" id="inspOrigResHdrs"></pre>
+                    </div>
+                    <div class="code-card" id="modResHdrsCard">
+                      <div class="code-card-head highlight">重写后响应头</div>
+                      <pre class="code-view" id="inspModResHdrs"></pre>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sub-pane" id="sub-req-info">
+                  <div class="code-card">
+                    <div class="code-card-head">请求头</div>
+                    <pre class="code-view" id="inspReqHdrs"></pre>
+                  </div>
+                  <div class="code-card" style="margin-top:12px">
+                    <div class="code-card-head">请求正文</div>
+                    <pre class="code-view" id="inspReqBody"></pre>
+                  </div>
+                </div>
+
+                <div class="sub-pane" id="sub-rules-logs">
+                  <div class="code-card">
+                    <div class="code-card-head">命中规则</div>
+                    <div class="tags-wrap" id="inspMatchedRules"></div>
+                  </div>
+                  <div class="code-card" style="margin-top:12px">
+                    <div class="code-card-head">JS 脚本输出日志 (console.log / $notification)</div>
+                    <pre class="code-view" id="inspScriptLogs"></pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: REWRITE RULES -->
+      <section class="tab-panel" id="tab-rewrites">
+        <div class="rules-layout">
+          <!-- Body Rewrite -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>响应 / 请求正文重写 (Body Rewrite)</h3>
+                <p class="muted">支持正则表达式替换、纯文本替换、以及 JSON 深度合并（json-merge）。</p>
+              </div>
+              <button class="btn btn-primary" id="btnAddBodyRule">+ 新增正文规则</button>
+            </div>
+            <div class="rule-list" id="bodyRuleList"></div>
+          </div>
+
+          <!-- URL Rewrite -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>URL 重写与拦截 (URL Rewrite)</h3>
+                <p class="muted">支持 302/307 重定向、透明 URL 重写（header）、以及 reject / reject-200 / reject-dict / reject-img。</p>
+              </div>
+              <button class="btn btn-primary" id="btnAddUrlRule">+ 新增 URL 规则</button>
+            </div>
+            <div class="rule-list" id="urlRuleList"></div>
+          </div>
+
+          <!-- Header Rewrite -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>请求 / 响应头重写 (Header Rewrite)</h3>
+                <p class="muted">支持 add / replace / replace-regex / delete。</p>
+              </div>
+              <button class="btn btn-primary" id="btnAddHeaderRule">+ 新增头部规则</button>
+            </div>
+            <div class="rule-list" id="headerRuleList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: JS SCRIPTS -->
+      <section class="tab-panel" id="tab-scripts">
+        <div class="scripts-layout">
+          <div class="scripts-sidebar card">
+            <div class="card-head">
+              <h3>JS 重写脚本</h3>
+              <button class="btn btn-primary btn-sm" id="btnAddScript">+ 新建</button>
+            </div>
+            <div class="script-list" id="scriptList"></div>
+          </div>
+
+          <div class="scripts-editor card">
+            <div id="scriptEditorEmpty" class="empty-state">请选择左侧脚本，或点击「新建」创建一个 JS 重写脚本。</div>
+            <div id="scriptEditorForm" class="hidden">
+              <div class="form-grid">
+                <div class="field">
+                  <label>脚本名称</label>
+                  <input type="text" id="scName" class="input" />
+                </div>
+                <div class="field">
+                  <label>触发类型</label>
+                  <select id="scType" class="select">
+                    <option value="http-response">http-response（重写响应）</option>
+                    <option value="http-request">http-request（重写请求 / 本地 Mock）</option>
+                  </select>
+                </div>
+                <div class="field field-full">
+                  <label>URL 匹配正则 (pattern)</label>
+                  <input type="text" id="scPattern" class="input mono" placeholder="^https?://api\.example\.com/v1/" />
+                </div>
+              </div>
+
+              <div class="field" style="margin-top:10px">
+                <div class="field-row">
+                  <label>脚本代码（兼容 <code>$request</code> / <code>$response</code> / <code>$done()</code> / <code>$persistentStore</code>）</label>
+                  <div>
+                    <button class="btn btn-sm" id="btnInsertResTpl">插入响应 JSON 模板</button>
+                    <button class="btn btn-sm" id="btnInsertMockTpl">插入本地 Mock 模板</button>
+                  </div>
+                </div>
+                <textarea id="scCode" class="code-textarea" rows="13" spellcheck="false"></textarea>
+              </div>
+
+              <div class="editor-actions">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="scEnabled" /> 启用此脚本
+                </label>
+                <div style="display:flex;gap:8px">
+                  <button class="btn btn-danger" id="btnDeleteScript">删除</button>
+                  <button class="btn btn-primary" id="btnSaveScript">保存脚本</button>
+                </div>
+              </div>
+
+              <!-- Dry-run Sandbox -->
+              <div class="sandbox-box">
+                <div class="sandbox-head">
+                  <strong>🧪 在线沙箱调试</strong>
+                  <button class="btn btn-sm btn-primary" id="btnRunSandbox">运行测试</button>
+                </div>
+                <div class="diff-grid">
+                  <div>
+                    <label class="muted">测试输入正文 ($response.body / $request.body)</label>
+                    <textarea id="sandboxInput" class="code-textarea" rows="5" spellcheck="false">{"status": "ok", "count": 1, "items": ["a", "b"]}</textarea>
+                  </div>
+                  <div>
+                    <label class="muted">执行输出 &amp; 控制台日志</label>
+                    <pre class="code-view" id="sandboxOutput" style="min-height:110px">点击「运行测试」查看脚本输出结果...</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MITM & CA -->
+      <section class="tab-panel" id="tab-mitm">
+        <div class="mitm-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>HTTPS MitM 解密域名 (Hostname)</h3>
+                <p class="muted">支持通配符（如 <code>*.example.com</code>）、排除前缀（如 <code>-skip.example.com</code>），填 <code>*</code> 可解密全部域名（建议排除 Apple/银行域名）。</p>
+              </div>
+            </div>
+            <div class="field">
+              <label>每行一个或逗号分隔：</label>
+              <textarea id="mitmHostnames" class="code-textarea" rows="10" spellcheck="false"></textarea>
+            </div>
+            <div class="editor-actions">
+              <span class="muted">修改后立即对新的 HTTPS 连接生效</span>
+              <button class="btn btn-primary" id="btnSaveMitM">保存 MitM 配置</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>根证书 (Root CA) 与设备接入指南</h3>
+                <p class="muted">在目标设备安装并信任本机生成的根证书后，即可对匹配域名进行 HTTPS 解密与正文重写。</p>
+              </div>
+            </div>
+
+            <div class="ca-info-box" id="caInfoBox"></div>
+
+            <div class="download-row">
+              <a class="btn btn-primary" href="/ca.mobileconfig" download>📱 iOS 描述文件 (.mobileconfig)</a>
+              <a class="btn" href="/ca.crt" download>💻 Windows / Android (.crt)</a>
+              <a class="btn" href="/ca.pem" download>📄 PEM 证书 (.pem)</a>
+              <button class="btn btn-danger" id="btnRegenCA">重新生成 CA</button>
+            </div>
+
+            <div class="guide-box">
+              <h4>iPhone / iPad 配置步骤（与小火箭同原理）</h4>
+              <ol>
+                <li>确保手机与本电脑处于同一局域网 Wi-Fi。</li>
+                <li>iPhone 打开 <b>设置 → 无线局域网 → 点击当前 Wi-Fi 右侧 ⓘ → 配置代理 → 手动</b>：
+                  <div class="proxy-highlight" id="iosProxyGuide">服务器：-- &nbsp;|&nbsp; 端口：8888</div>
+                </li>
+                <li>用 iPhone Safari 打开 <code id="iosCertUrl">http://rocket.proxy</code> 或本页地址下载 <b>.mobileconfig</b> 描述文件。</li>
+                <li>前往 <b>设置 → 通用 → VPN 与设备管理</b> 安装 <b>RocketProxy Root CA</b>。</li>
+                <li>最后务必前往 <b>设置 → 通用 → 关于本机 → 证书信任设置</b>，开启 <b>RocketProxy Local Root CA</b> 的完全信任开关。</li>
+              </ol>
+
+              <h4>Windows 命令行 / 浏览器测试</h4>
+              <p class="muted">下载 <code>.crt</code> 后双击安装到「受信任的根证书颁发机构」，或用 <code>curl</code> 直接指定代理和证书测试：</p>
+              <pre class="code-view" id="curlExample">curl -x http://127.0.0.1:8888 --cacert rootCA.crt https://httpbin.org/get</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CONF IMPORT / EXPORT -->
+      <section class="tab-panel" id="tab-conf">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>兼容小火箭 (Shadowrocket) / Surge 规则文本 (.conf / .sgmodule)</h3>
+              <p class="muted">支持 <code>[MITM]</code>、<code>[URL Rewrite]</code>、<code>[Header Rewrite]</code>、<code>[Body Rewrite]</code>、<code>[Script]</code> 分节解析与导出。</p>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn" id="btnLoadCurrentConf">加载当前配置</button>
+              <button class="btn btn-primary" id="btnImportMerge">合并导入</button>
+              <button class="btn btn-danger" id="btnImportReplace">覆盖导入</button>
+            </div>
+          </div>
+          <textarea id="confEditor" class="code-textarea" rows="20" spellcheck="false" placeholder="[MITM]
+hostname = %APPEND% *.example.com
+
+[Body Rewrite]
+http-response ^https://api\.example\.com/data &quot;old&quot; &quot;new&quot;"></textarea>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal for Editing Body/URL/Header Rules -->
+  <div class="modal-backdrop hidden" id="ruleModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modalTitle">编辑规则</h3>
+        <button class="btn btn-sm" id="btnCloseModal">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot">
+        <button class="btn" id="btnCancelModal">取消</button>
+        <button class="btn btn-primary" id="btnSaveModal">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Build outputs
+ios/RocketProxy.xcodeproj/
+ios/Frameworks/
+ios/build/
+ios/dist/
+core/rocket-proxy.exe
+core/data/
+*.ipa
+.DS_Store
